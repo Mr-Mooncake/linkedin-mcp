@@ -1,0 +1,13 @@
+{
+  "sub": "782bbtaQ",
+  "email_verified": true,
+  "name": "Jane Doe",
+  "locale": {
+    "country": "US",
+    "language": "en"
+  },
+  "given_name": "Jane",
+  "family_name": "Doe",
+  "email": "jane@example.com",
+  "picture": "https://media.licdn.com/dms/image/example/profile-displayphoto-shrink_100_100/0/"
+}

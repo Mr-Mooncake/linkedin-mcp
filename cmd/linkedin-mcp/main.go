@@ -2,9 +2,17 @@
 package main
 
 import (
+	"context"
+	"errors"
 	"fmt"
 	"io"
 	"os"
+	"os/signal"
+	"path/filepath"
+	"time"
+
+	"github.com/Mr-Mooncake/linkedin-mcp/internal/auth"
+	"github.com/Mr-Mooncake/linkedin-mcp/internal/config"
 )
 
 const usage = `Usage: linkedin-mcp <command>
@@ -16,24 +24,36 @@ Commands:
   serve    Run the MCP server over stdio (started by Claude Code)
 `
 
+// loginTimeout is how long login waits for the user to finish in the browser.
+const loginTimeout = 5 * time.Minute
+
+// warnDays is when whoami starts warning that the token is about to expire.
+const warnDays = 7
+
 func main() {
 	os.Exit(run(os.Args[1:], os.Stdout, os.Stderr))
 }
 
 // run executes one subcommand and returns the process exit code.
-// Everything goes to stderr except real command output: in serve mode
-// stdout is the MCP channel, so nothing else may be written to it.
+// In serve mode stdout is the MCP channel, so nothing else may be written
+// to it there.
 func run(args []string, stdout, stderr io.Writer) int {
 	if len(args) == 0 {
 		fmt.Fprint(stderr, usage)
 		return 2
 	}
 
+	var err error
 	switch args[0] {
-	case "login", "logout", "whoami", "serve":
-		// TODO: replace with the real command.
-		fmt.Fprintf(stderr, "linkedin-mcp %s: not implemented yet\n", args[0])
-		return 1
+	case "login":
+		err = login(stdout)
+	case "logout":
+		err = logout(stdout)
+	case "whoami":
+		err = whoami(stdout, time.Now())
+	case "serve":
+		// TODO: replace with the MCP server (Phase 4).
+		err = errors.New("serve: not implemented yet")
 	case "help", "-h", "--help":
 		fmt.Fprint(stdout, usage)
 		return 0
@@ -41,4 +61,86 @@ func run(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "linkedin-mcp: unknown command %q\n\n%s", args[0], usage)
 		return 2
 	}
+
+	if err != nil {
+		fmt.Fprintf(stderr, "linkedin-mcp: %v\n", err)
+		return 1
+	}
+	return 0
+}
+
+// tokenStore returns the store for token.json in the user's config folder.
+func tokenStore() (auth.Store, error) {
+	dir, err := config.Dir()
+	if err != nil {
+		return auth.Store{}, err
+	}
+	return auth.Store{Path: filepath.Join(dir, "token.json")}, nil
+}
+
+func login(out io.Writer) error {
+	cfg, err := config.Load()
+	if err != nil {
+		return err
+	}
+	store, err := tokenStore()
+	if err != nil {
+		return err
+	}
+
+	// Stop waiting on Ctrl-C or after the timeout.
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
+	defer stop()
+	ctx, cancel := context.WithTimeout(ctx, loginTimeout)
+	defer cancel()
+
+	tok, err := auth.Login(ctx, auth.Options{
+		ClientID:     cfg.ClientID,
+		ClientSecret: cfg.ClientSecret,
+		Out:          out,
+	})
+	if err != nil {
+		return err
+	}
+	if err := store.Save(tok); err != nil {
+		return err
+	}
+	fmt.Fprintf(out, "\nLogged in as %s. The login lasts %d days.\n", tok.Name, tok.DaysLeft(time.Now()))
+	return nil
+}
+
+func logout(out io.Writer) error {
+	store, err := tokenStore()
+	if err != nil {
+		return err
+	}
+	removed, err := store.Delete()
+	if err != nil {
+		return err
+	}
+	if removed {
+		fmt.Fprintln(out, "Logged out. The saved token was deleted.")
+	} else {
+		fmt.Fprintln(out, "Already logged out.")
+	}
+	return nil
+}
+
+func whoami(out io.Writer, now time.Time) error {
+	store, err := tokenStore()
+	if err != nil {
+		return err
+	}
+	tok, err := store.LoadValid(now)
+	if err != nil {
+		return err // ErrNotLoggedIn and ErrExpired both say to run login
+	}
+
+	days := tok.DaysLeft(now)
+	fmt.Fprintf(out, "Logged in as %s (%s)\n", tok.Name, tok.PersonURN)
+	fmt.Fprintf(out, "Login expires in %d days, on %s\n", days, tok.ExpiresAt.Local().Format("2 Jan 2006"))
+	if days < warnDays {
+		fmt.Fprintln(out, "Warning: the login expires soon. Run linkedin-mcp login to renew it.")
+	}
+	return nil
 }

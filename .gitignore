@@ -3,6 +3,8 @@ token.json
 config.json
 drafts.json
 .env
+# Real API responses hold your name and email. Commit *.sample.json instead.
+testdata/userinfo.json
 
 # Build output
 /linkedin-mcp

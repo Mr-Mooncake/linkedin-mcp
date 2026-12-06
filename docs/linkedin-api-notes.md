@@ -11,6 +11,8 @@ end need one.
   `Authorization: Bearer <token>`.
 - Response fields: `sub`, `name`, `given_name`, `family_name`, `picture`,
   `locale`, and optionally `email` and `email_verified`.
+- `locale` is an object, `{"country": "US", "language": "en"}`, not the
+  string the docs' sample shows. Confirmed with a real token on 2026-12-07.
 - Person URN for posting: `urn:li:person:<sub>`.
 - Discovery document:
   `https://www.linkedin.com/oauth/.well-known/openid-configuration`.
