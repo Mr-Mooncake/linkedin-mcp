@@ -1,0 +1,13 @@
+# Secrets and local state: never commit these
+token.json
+config.json
+drafts.json
+.env
+
+# Build output
+/linkedin-mcp
+/bin/
+/dist/
+*.exe
+*.test
+*.out
