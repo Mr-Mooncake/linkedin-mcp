@@ -1,0 +1,113 @@
+# LinkedIn API notes
+
+Phase 0 research, read from LinkedIn's docs on Microsoft Learn on 2026-12-07.
+Nothing here has been tested with a real token yet. The open questions at the
+end need one.
+
+## Sign in (OpenID Connect)
+
+- Scopes: `openid profile email`.
+- Userinfo: `GET https://api.linkedin.com/v2/userinfo` with
+  `Authorization: Bearer <token>`.
+- Response fields: `sub`, `name`, `given_name`, `family_name`, `picture`,
+  `locale`, and optionally `email` and `email_verified`.
+- Person URN for posting: `urn:li:person:<sub>`.
+- Discovery document:
+  `https://www.linkedin.com/oauth/.well-known/openid-configuration`.
+
+Source: [Sign In with LinkedIn using OpenID Connect](https://learn.microsoft.com/en-us/linkedin/consumer/integrations/self-serve/sign-in-with-linkedin-v2)
+(page updated 2024-08-08).
+
+## OAuth (authorization code flow)
+
+| Item | Value |
+| --- | --- |
+| Authorization URL | `https://www.linkedin.com/oauth/v2/authorization` |
+| Token URL | `https://www.linkedin.com/oauth/v2/accessToken` |
+| Authorization params | `response_type=code`, `client_id`, `redirect_uri`, `scope`, optional `state` |
+| Token params | `grant_type=authorization_code`, `code`, `client_id`, `client_secret`, `redirect_uri` |
+| Authorization code lifetime | 30 minutes |
+| Access token lifetime | 60 days (`expires_in: 5184000`) |
+| Refresh tokens | Only "a limited set of partners". Assume none. |
+
+Redirect URL rules: absolute URL, must match one configured on the app, no
+`#`, query parameters are ignored.
+
+Source: [Authorization Code Flow](https://learn.microsoft.com/en-us/linkedin/shared/authentication/authorization-code-flow)
+(page updated 2026-05-15).
+
+## Posting
+
+LinkedIn documents two endpoints. The plan assumed the newer one.
+
+| | Posts API (newer) | UGC API (older) |
+| --- | --- | --- |
+| Create | `POST https://api.linkedin.com/rest/posts` | `POST https://api.linkedin.com/v2/ugcPosts` |
+| Scope | `w_member_social` | `w_member_social` |
+| Headers | `Linkedin-Version: YYYYMM`, `X-Restli-Protocol-Version: 2.0.0`, `Content-Type: application/json` | `X-Restli-Protocol-Version: 2.0.0` |
+| Text field | `commentary` (little text format) | `specificContent."com.linkedin.ugc.ShareContent".shareCommentary.text` |
+| New post ID | `x-restli-id` response header, status 201 | `X-RestLi-Id` response header, status 201 |
+| Images | Images API (not read yet) | `POST /v2/assets?action=registerUpload`, recipe `urn:li:digitalmediaRecipe:feedshare-image` |
+| Page updated | 2026-05-13 | 2023-12-14 |
+
+Posts API text post body:
+
+```json
+{
+  "author": "urn:li:person:<sub>",
+  "commentary": "Sample text Post",
+  "visibility": "PUBLIC",
+  "distribution": {
+    "feedDistribution": "MAIN_FEED",
+    "targetEntities": [],
+    "thirdPartyDistributionChannels": []
+  },
+  "lifecycleState": "PUBLISHED",
+  "isReshareDisabledByAuthor": false
+}
+```
+
+Delete: `DELETE https://api.linkedin.com/rest/posts/{URL-encoded post URN}`
+with `X-RestLi-Method: DELETE` plus the two headers above. Success is 204.
+Post URNs look like `urn:li:share:<id>` or `urn:li:ugcPost:<id>`.
+
+Rate limits on the Share on LinkedIn page: 150 requests per member per day
+and 100,000 per application per day, counted in UTC.
+
+Sources: [Posts API](https://learn.microsoft.com/en-us/linkedin/marketing/community-management/shares/posts-api),
+[Share on LinkedIn](https://learn.microsoft.com/en-us/linkedin/consumer/integrations/self-serve/share-on-linkedin).
+
+## API version
+
+- Header name: `Linkedin-Version`.
+- Latest version on 2026-12-07: `202611`.
+- Each version is supported for at least one year. `202601` is sunset on
+  2027-01-15.
+
+Source: [Versioning](https://learn.microsoft.com/en-us/linkedin/marketing/versioning)
+(page updated 2026-11-16).
+
+## Scope table check
+
+| Claim in the plan | Result |
+| --- | --- |
+| `openid profile email` gives name, photo, email via `/v2/userinfo` | Confirmed |
+| `w_member_social` publishes posts | Confirmed |
+| `w_member_social` deletes your own posts | Delete endpoint confirmed; the scope for it is not stated on the pages read |
+| `r_member_social` is restricted | Confirmed ("approved users only") |
+| No refresh token for self-serve apps, about 60 days of access | Confirmed |
+| Post limit of 3,000 characters | Not stated on the pages read |
+
+## Open questions
+
+- Which endpoint does a self-serve app get? The Share on LinkedIn product
+  page only documents `/v2/ugcPosts`. The Posts API page says it replaces
+  ugcPosts and lists `w_member_social`, but it sits under the Community
+  Management docs. Test `/rest/posts` with a real token first, and fall back
+  to `/v2/ugcPosts` on a 403.
+- Is `http://localhost:8765/callback` accepted as a redirect URL? The docs
+  say to add the URL "via HTTPS" and do not mention localhost. The developer
+  portal will answer this when the URL is added.
+- Which characters must be escaped in `commentary`? The Posts API page links
+  to a separate little text format page that has not been read yet.
+- Images API upload steps for `/rest/posts` have not been read yet.
