@@ -4,28 +4,32 @@
 package linkedin
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"net/http"
 	"strings"
 	"time"
 )
 
-// DefaultBaseURL is the host for all LinkedIn API calls.
-const DefaultBaseURL = "https://api.linkedin.com"
+const (
+	// DefaultBaseURL is the host for all LinkedIn API calls.
+	DefaultBaseURL = "https://api.linkedin.com"
 
-// ErrUnauthorized means LinkedIn rejected the access token. It has expired
-// or was revoked, and the user has to log in again.
-var ErrUnauthorized = errors.New("LinkedIn rejected the access token: run linkedin-mcp login")
+	// DefaultVersion is the API version sent to the versioned /rest
+	// endpoints, in YYYYMM form. LinkedIn supports each version for at
+	// least a year, so this needs a bump about once a year.
+	DefaultVersion = "202611"
+)
 
 // Client calls the LinkedIn API on behalf of one member.
 type Client struct {
 	HTTP    *http.Client
 	BaseURL string // no trailing slash; tests point this at a fake server
 	Token   string
+	Version string // LinkedIn-Version header value, YYYYMM
 }
 
 // New returns a Client for the real LinkedIn API.
@@ -34,7 +38,49 @@ func New(token string) *Client {
 		HTTP:    &http.Client{Timeout: 30 * time.Second},
 		BaseURL: DefaultBaseURL,
 		Token:   token,
+		Version: DefaultVersion,
 	}
+}
+
+// newRequest builds a request with the headers LinkedIn needs. A non-nil
+// body is sent as JSON. path must start with a slash and already be
+// URL-encoded.
+func (c *Client) newRequest(ctx context.Context, method, path string, body any) (*http.Request, error) {
+	var payload *bytes.Reader
+	if body != nil {
+		data, err := json.Marshal(body)
+		if err != nil {
+			return nil, fmt.Errorf("encode request body: %w", err)
+		}
+		payload = bytes.NewReader(data)
+	}
+
+	var req *http.Request
+	var err error
+	if payload != nil {
+		req, err = http.NewRequestWithContext(ctx, method, c.BaseURL+path, payload)
+	} else {
+		req, err = http.NewRequestWithContext(ctx, method, c.BaseURL+path, nil)
+	}
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Set("Authorization", "Bearer "+c.Token)
+	if body != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	// The versioned /rest endpoints need these two. The older /v2
+	// endpoints, like userinfo, do not take a version.
+	if strings.HasPrefix(path, "/rest/") {
+		version := c.Version
+		if version == "" {
+			version = DefaultVersion
+		}
+		req.Header.Set("LinkedIn-Version", version)
+		req.Header.Set("X-Restli-Protocol-Version", "2.0.0")
+	}
+	return req, nil
 }
 
 // UserInfo is the response of the OpenID Connect userinfo endpoint.
@@ -57,23 +103,18 @@ func (u UserInfo) PersonURN() string {
 // UserInfo fetches the profile of the member who owns the token.
 func (c *Client) UserInfo(ctx context.Context) (UserInfo, error) {
 	var info UserInfo
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.BaseURL+"/v2/userinfo", nil)
+	req, err := c.newRequest(ctx, http.MethodGet, "/v2/userinfo", nil)
 	if err != nil {
 		return info, err
 	}
-	req.Header.Set("Authorization", "Bearer "+c.Token)
-
 	resp, err := c.HTTP.Do(req)
 	if err != nil {
 		return info, fmt.Errorf("call userinfo: %w", err)
 	}
 	defer resp.Body.Close()
 
-	if resp.StatusCode == http.StatusUnauthorized {
-		return info, ErrUnauthorized
-	}
 	if resp.StatusCode != http.StatusOK {
-		return info, fmt.Errorf("userinfo returned %s: %s", resp.Status, snippet(resp.Body))
+		return info, newAPIError(resp)
 	}
 	if err := json.NewDecoder(resp.Body).Decode(&info); err != nil {
 		return info, fmt.Errorf("parse userinfo response: %w", err)
@@ -82,11 +123,4 @@ func (c *Client) UserInfo(ctx context.Context) (UserInfo, error) {
 		return info, errors.New("userinfo response has no sub field")
 	}
 	return info, nil
-}
-
-// snippet returns the start of an error body, enough to show LinkedIn's
-// message without dumping a whole page into the terminal.
-func snippet(r io.Reader) string {
-	b, _ := io.ReadAll(io.LimitReader(r, 300))
-	return strings.TrimSpace(string(b))
 }

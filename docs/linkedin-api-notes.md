@@ -79,6 +79,28 @@ and 100,000 per application per day, counted in UTC.
 Sources: [Posts API](https://learn.microsoft.com/en-us/linkedin/marketing/community-management/shares/posts-api),
 [Share on LinkedIn](https://learn.microsoft.com/en-us/linkedin/consumer/integrations/self-serve/share-on-linkedin).
 
+## Escaping post text (little text format)
+
+The `commentary` field is not plain text. These 15 characters are reserved
+and each needs a backslash in front to appear as written:
+
+```
+| { } @ [ ] ( ) < > # \ * _ ~
+```
+
+"All reserved characters need to be escaped with a backslash, even if those
+characters are not used in one of the supported elements or templates."
+
+- A hashtag is written as plain `#word` and must not be escaped.
+  `EscapeText` leaves `#` alone when it starts a word and is followed by
+  letters or digits, and escapes it everywhere else.
+- A mention is `@[Name](urn:li:person:123)`. This tool does not support
+  mentions, so every `@` is escaped.
+- The docs state no rule for newlines; their sample uses plain `\n`.
+
+Source: [little Text Format](https://learn.microsoft.com/en-us/linkedin/marketing/community-management/shares/little-text-format)
+(page updated 2025-10-16).
+
 ## API version
 
 - Header name: `Linkedin-Version`.
@@ -110,6 +132,9 @@ Source: [Versioning](https://learn.microsoft.com/en-us/linkedin/marketing/versio
 - Is `http://localhost:8765/callback` accepted as a redirect URL? The docs
   say to add the URL "via HTTPS" and do not mention localhost. The developer
   portal will answer this when the URL is added.
-- Which characters must be escaped in `commentary`? The Posts API page links
-  to a separate little text format page that has not been read yet.
+- Is 3,000 characters the real limit on `commentary`? The docs name the
+  error (`400 FIELD_LENGTH_TOO_LONG`) but give no number. The client checks
+  for 3,000 before sending.
+- Does `https://www.linkedin.com/feed/update/<urn>/` work for
+  `urn:li:share:` posts? The docs only show it for `urn:li:ugcPost:`.
 - Images API upload steps for `/rest/posts` have not been read yet.
