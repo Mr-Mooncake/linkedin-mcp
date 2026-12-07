@@ -13,6 +13,8 @@ import (
 
 	"github.com/Mr-Mooncake/linkedin-mcp/internal/auth"
 	"github.com/Mr-Mooncake/linkedin-mcp/internal/config"
+	"github.com/Mr-Mooncake/linkedin-mcp/internal/drafts"
+	"github.com/Mr-Mooncake/linkedin-mcp/internal/mcpserver"
 )
 
 const usage = `Usage: linkedin-mcp <command>
@@ -22,6 +24,12 @@ Commands:
   logout   Delete the saved token
   whoami   Show the connected account and days left on the token
   serve    Run the MCP server over stdio (started by Claude Code)
+  version  Print the version
+
+Settings (environment variables, or config.json in your config folder):
+  LINKEDIN_CLIENT_ID       Client ID of your LinkedIn developer app
+  LINKEDIN_CLIENT_SECRET   Client secret of that app
+  LINKEDIN_REDIRECT_PORT   Port for the login redirect (default 8765)
 `
 
 // loginTimeout is how long login waits for the user to finish in the browser.
@@ -52,8 +60,10 @@ func run(args []string, stdout, stderr io.Writer) int {
 	case "whoami":
 		err = whoami(stdout, time.Now())
 	case "serve":
-		// TODO: replace with the MCP server (Phase 4).
-		err = errors.New("serve: not implemented yet")
+		err = serve()
+	case "version", "-v", "--version":
+		fmt.Fprintf(stdout, "linkedin-mcp %s\n", mcpserver.Version)
+		return 0
 	case "help", "-h", "--help":
 		fmt.Fprint(stdout, usage)
 		return 0
@@ -78,6 +88,32 @@ func tokenStore() (auth.Store, error) {
 	return auth.Store{Path: filepath.Join(dir, "token.json")}, nil
 }
 
+// serve runs the MCP server on stdin and stdout until Claude Code closes
+// the connection. It starts even without a login, so the draft tools work
+// and the others can say how to log in.
+func serve() error {
+	dir, err := config.Dir()
+	if err != nil {
+		return err
+	}
+	store, err := tokenStore()
+	if err != nil {
+		return err
+	}
+
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
+	defer stop()
+
+	err = mcpserver.Run(ctx, mcpserver.Deps{
+		Drafts: drafts.New(filepath.Join(dir, "drafts.json")),
+		Tokens: store,
+	})
+	if errors.Is(err, context.Canceled) {
+		return nil // stopped with Ctrl-C
+	}
+	return err
+}
+
 func login(out io.Writer) error {
 	cfg, err := config.Load()
 	if err != nil {
@@ -97,6 +133,7 @@ func login(out io.Writer) error {
 	tok, err := auth.Login(ctx, auth.Options{
 		ClientID:     cfg.ClientID,
 		ClientSecret: cfg.ClientSecret,
+		Addr:         fmt.Sprintf("127.0.0.1:%d", cfg.Port()),
 		Out:          out,
 	})
 	if err != nil {

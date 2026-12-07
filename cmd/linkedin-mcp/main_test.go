@@ -19,8 +19,8 @@ func TestRun(t *testing.T) {
 	}{
 		{"no args prints usage", nil, 2, "", "Usage:"},
 		{"help", []string{"help"}, 0, "Usage:", ""},
+		{"version", []string{"version"}, 0, "linkedin-mcp 0.", ""},
 		{"unknown command", []string{"nope"}, 2, "", `unknown command "nope"`},
-		{"stub command", []string{"serve"}, 1, "", "not implemented yet"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -48,6 +48,7 @@ func useTempConfigDir(t *testing.T) auth.Store {
 	t.Setenv("AppData", tmp)         // Windows
 	t.Setenv("LINKEDIN_CLIENT_ID", "")
 	t.Setenv("LINKEDIN_CLIENT_SECRET", "")
+	t.Setenv("LINKEDIN_REDIRECT_PORT", "")
 
 	store, err := tokenStore()
 	if err != nil {

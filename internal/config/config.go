@@ -12,6 +12,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"strconv"
 )
 
 const (
@@ -19,6 +20,13 @@ const (
 	// override the config file.
 	EnvClientID     = "LINKEDIN_CLIENT_ID"
 	EnvClientSecret = "LINKEDIN_CLIENT_SECRET"
+
+	// EnvRedirectPort overrides the port login listens on for LinkedIn's
+	// redirect. Change it when something else already uses the default.
+	EnvRedirectPort = "LINKEDIN_REDIRECT_PORT"
+
+	// DefaultRedirectPort is used when no port is configured.
+	DefaultRedirectPort = 8765
 
 	appDir   = "linkedin-mcp"
 	fileName = "config.json"
@@ -28,6 +36,20 @@ const (
 type Config struct {
 	ClientID     string `json:"client_id"`
 	ClientSecret string `json:"client_secret"`
+
+	// RedirectPort is optional. Zero means DefaultRedirectPort. Read it
+	// through Port.
+	RedirectPort int `json:"redirect_port,omitempty"`
+}
+
+// Port returns the port login listens on for LinkedIn's redirect. The
+// LinkedIn app must list http://localhost:<port>/callback as an authorized
+// redirect URL.
+func (c Config) Port() int {
+	if c.RedirectPort == 0 {
+		return DefaultRedirectPort
+	}
+	return c.RedirectPort
 }
 
 // Dir returns the folder that holds config.json and other local state.
@@ -71,6 +93,18 @@ func load(getenv func(string) string, path string) (Config, error) {
 	}
 	if v := getenv(EnvClientSecret); v != "" {
 		cfg.ClientSecret = v
+	}
+
+	if v := getenv(EnvRedirectPort); v != "" {
+		port, err := strconv.Atoi(v)
+		if err != nil {
+			return Config{}, fmt.Errorf("%s is %q, which is not a number", EnvRedirectPort, v)
+		}
+		cfg.RedirectPort = port
+	}
+	// Ports below 1024 need admin rights, so they are not allowed.
+	if cfg.RedirectPort != 0 && (cfg.RedirectPort < 1024 || cfg.RedirectPort > 65535) {
+		return Config{}, fmt.Errorf("redirect port %d is out of range: use a number from 1024 to 65535", cfg.RedirectPort)
 	}
 
 	if cfg.ClientID == "" {

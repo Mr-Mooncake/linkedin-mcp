@@ -261,3 +261,86 @@ func TestPostURL(t *testing.T) {
 		t.Errorf("PostURL = %q, want %q", got, want)
 	}
 }
+
+// postBody publishes p against a fake server and returns the JSON body sent.
+func postBody(t *testing.T, p Post) map[string]any {
+	t.Helper()
+	var got map[string]any
+	c := newTestClient(t, func(w http.ResponseWriter, r *http.Request) {
+		raw, _ := io.ReadAll(r.Body)
+		if err := json.Unmarshal(raw, &got); err != nil {
+			t.Errorf("body is not JSON: %v\n%s", err, raw)
+		}
+		w.Header().Set("x-restli-id", "urn:li:share:1")
+		w.WriteHeader(http.StatusCreated)
+	})
+	if _, err := c.CreatePost(context.Background(), testAuthor, p); err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	return got
+}
+
+func TestCreatePostWithImage(t *testing.T) {
+	body := postBody(t, Post{
+		Text:  "New screenshot",
+		Image: &Image{URN: "urn:li:image:C5610AQFj6TdYowm17w", AltText: "A terminal (dark theme)"},
+	})
+	got, _ := json.Marshal(body["content"])
+	// Alt text is plain text: it is not escaped like the post text.
+	want := `{"media":{"altText":"A terminal (dark theme)","id":"urn:li:image:C5610AQFj6TdYowm17w"}}`
+	if string(got) != want {
+		t.Errorf("content\n got %s\nwant %s", got, want)
+	}
+}
+
+func TestCreatePostWithLink(t *testing.T) {
+	body := postBody(t, Post{
+		Text:    "My portfolio",
+		Article: &Article{URL: "https://example.com/portfolio", Title: "Portfolio (2026)", Description: "Projects"},
+	})
+	got, _ := json.Marshal(body["content"])
+	want := `{"article":{"description":"Projects","source":"https://example.com/portfolio","title":"Portfolio (2026)"}}`
+	if string(got) != want {
+		t.Errorf("content\n got %s\nwant %s", got, want)
+	}
+
+	body = postBody(t, Post{Text: "x", Article: &Article{URL: "https://example.com", Title: "T"}})
+	if got, _ := json.Marshal(body["content"]); strings.Contains(string(got), "description") {
+		t.Errorf("empty description was sent: %s", got)
+	}
+}
+
+func TestTextPostHasNoContent(t *testing.T) {
+	if body := postBody(t, Post{Text: "just text"}); body["content"] != nil {
+		t.Errorf("text post has content: %v", body["content"])
+	}
+}
+
+func TestCreatePostRejectsBadAttachments(t *testing.T) {
+	c := newTestClient(t, func(w http.ResponseWriter, r *http.Request) {
+		t.Error("LinkedIn was called for a post that should fail locally")
+	})
+	img := &Image{URN: "urn:li:image:x", AltText: "alt"}
+	link := &Article{URL: "https://example.com", Title: "T"}
+	tests := []struct {
+		name    string
+		post    Post
+		wantErr string
+	}{
+		{"image and link", Post{Text: "x", Image: img, Article: link}, "not both"},
+		{"image without alt text", Post{Text: "x", Image: &Image{URN: "urn:li:image:x"}}, "needs alt text"},
+		{"not an image URN", Post{Text: "x", Image: &Image{URN: "/tmp/a.png", AltText: "alt"}}, "not an image URN"},
+		{"link without title", Post{Text: "x", Article: &Article{URL: "https://example.com"}}, "needs a title"},
+		{"link without scheme", Post{Text: "x", Article: &Article{URL: "example.com", Title: "T"}}, "not a full web address"},
+		{"link with other scheme", Post{Text: "x", Article: &Article{URL: "file:///etc/passwd", Title: "T"}}, "not a full web address"},
+		{"attachment but no text", Post{Text: "", Image: img}, "empty"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			_, err := c.CreatePost(context.Background(), testAuthor, tt.post)
+			if err == nil || !strings.Contains(err.Error(), tt.wantErr) {
+				t.Errorf("err = %v, want it to contain %q", err, tt.wantErr)
+			}
+		})
+	}
+}

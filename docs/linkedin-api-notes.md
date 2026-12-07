@@ -79,6 +79,41 @@ and 100,000 per application per day, counted in UTC.
 Sources: [Posts API](https://learn.microsoft.com/en-us/linkedin/marketing/community-management/shares/posts-api),
 [Share on LinkedIn](https://learn.microsoft.com/en-us/linkedin/consumer/integrations/self-serve/share-on-linkedin).
 
+## Images and links
+
+Image upload takes two calls:
+
+1. `POST https://api.linkedin.com/rest/images?action=initializeUpload` with
+   body `{"initializeUploadRequest": {"owner": "urn:li:person:<sub>"}}`. The
+   response has `value.uploadUrl` and `value.image` (`urn:li:image:...`).
+2. `PUT` the file bytes to `uploadUrl`, with the `Authorization` header.
+   The docs' sample answers 201.
+
+Then attach it to the post:
+
+```json
+"content": { "media": { "id": "urn:li:image:...", "altText": "..." } }
+```
+
+- Formats: JPG, PNG, GIF. Fewer than 36,152,320 pixels. The docs give no
+  byte limit; the client caps files at 10 MB.
+- Alt text: at most 4,086 characters.
+- `w_member_social` is enough to upload, but cannot `GET /rest/images`, so
+  the client cannot check that an image finished processing.
+
+A link card is an article:
+
+```json
+"content": { "article": { "source": "https://...", "title": "...", "description": "..." } }
+```
+
+"The Posts API does not support URL scraping for article post creation", so
+the title must be sent. A thumbnail needs an uploaded image URN; the client
+sends none.
+
+Sources: [Images API](https://learn.microsoft.com/en-us/linkedin/marketing/community-management/shares/images-api)
+(page updated 2026-06-24), [Posts API](https://learn.microsoft.com/en-us/linkedin/marketing/community-management/shares/posts-api).
+
 ## Escaping post text (little text format)
 
 The `commentary` field is not plain text. These 15 characters are reserved
@@ -137,4 +172,10 @@ Source: [Versioning](https://learn.microsoft.com/en-us/linkedin/marketing/versio
   for 3,000 before sending.
 - Does `https://www.linkedin.com/feed/update/<urn>/` work for
   `urn:li:share:` posts? The docs only show it for `urn:li:ugcPost:`.
-- Images API upload steps for `/rest/posts` have not been read yet.
+- Does a post created right after an image upload work, or must the image
+  finish processing first? The docs do not say, and a member token cannot
+  poll the image's status.
+- Do image and article posts work with a person as author? Every sample in
+  the docs uses an organization.
+- The data export column names in `internal/profile` were written from
+  memory, not from a real export. Check them against a real one.

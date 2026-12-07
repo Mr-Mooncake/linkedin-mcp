@@ -110,3 +110,50 @@ func TestPath(t *testing.T) {
 		t.Errorf("Path() = %q, want it to end in %q", path, want)
 	}
 }
+
+func TestRedirectPort(t *testing.T) {
+	creds := map[string]string{EnvClientID: "id", EnvClientSecret: "secret"}
+	with := func(port string) map[string]string {
+		m := map[string]string{EnvRedirectPort: port}
+		for k, v := range creds {
+			m[k] = v
+		}
+		return m
+	}
+	noFile := filepath.Join(t.TempDir(), "missing.json")
+	portFile := writeFile(t, `{"client_id":"id","client_secret":"secret","redirect_port":9000}`)
+
+	tests := []struct {
+		name    string
+		env     map[string]string
+		path    string
+		want    int
+		wantErr string
+	}{
+		{"default", creds, noFile, DefaultRedirectPort, ""},
+		{"from env", with("9123"), noFile, 9123, ""},
+		{"from file", nil, portFile, 9000, ""},
+		{"env wins over file", with("9123"), portFile, 9123, ""},
+		{"not a number", with("abc"), noFile, 0, "not a number"},
+		{"too low", with("80"), noFile, 0, "out of range"},
+		{"too high", with("70000"), noFile, 0, "out of range"},
+		{"bad port in file", nil, writeFile(t, `{"client_id":"id","client_secret":"s","redirect_port":22}`), 0, "out of range"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			cfg, err := load(env(tt.env), tt.path)
+			if tt.wantErr != "" {
+				if err == nil || !strings.Contains(err.Error(), tt.wantErr) {
+					t.Fatalf("err = %v, want it to contain %q", err, tt.wantErr)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("unexpected error: %v", err)
+			}
+			if got := cfg.Port(); got != tt.want {
+				t.Errorf("Port() = %d, want %d", got, tt.want)
+			}
+		})
+	}
+}
